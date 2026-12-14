@@ -1,0 +1,20 @@
+{
+  "description": "My Clock is a GNOME Shell Extension that adds a Timer to the Panel.",
+  "name": "My Clock",
+  "session-modes": [
+    "unlock-dialog",
+    "user"
+  ],
+  "settings-schema": "org.gnome.shell.extensions.clock-gavin",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50",
+    "51"
+  ],
+  "uuid": "clock@gavin.local",
+  "version": 1
+}
