@@ -29,3 +29,11 @@
     padding: 5px;
     padding-left: 11px;
 }
+
+.mode-toggle-button {
+    width: auto;
+    height: 28px;
+    border-radius: 14px;
+    margin: 5px;
+    padding: 5px 12px;
+}

@@ -10,6 +10,7 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import * as Misc from './src/misc.js';
 import * as Timer from './src/Timer.js';
+import * as Stopwatch from './src/Stopwatch.js';
 import * as Settings from './src/Settings.js';
 import * as Hotkey from './src/Hotkey.js';
 import { AudioPlayer } from './src/AudioPlayer.js';
@@ -17,7 +18,9 @@ import { AudioPlayer } from './src/AudioPlayer.js';
 export default class TimerExtension extends Extension {
    enable() {
       this.timer = new Timer.Timer();
-      
+      this.stopwatch = new Stopwatch.Stopwatch();
+      this.mode = 'timer';
+
       this.settings = new Settings.Settings(this.getSettings());
       this.audioPlayer = new AudioPlayer();
             
@@ -100,50 +103,77 @@ export default class TimerExtension extends Extension {
       // Resume Button
       this.menuButtonResume = new PopupMenu.PopupImageMenuItem("", "media-playback-start-symbolic", {style_class: 'control-button'});
       this.menuButtonResume.connect('activate', () => {
-         if (this.timer.isFinished() || this.timer.isStopped()) {
-            this.timerStart();
+         if (this.mode === 'timer') {
+            if (this.timer.isFinished() || this.timer.isStopped()) {
+               this.timerStart();
+            } else {
+               this.timer.resume();
+               this.updatePanelDisplay();
+            }
          } else {
-            this.timer.resume();
+            if (this.stopwatch.isStopped()) {
+               this.stopwatchStart();
+            } else {
+               this.stopwatch.resume();
+               this.updatePanelDisplay();
+            }
          }
-
-         this.updateMenuButtonVisibilty();
-      });      
+      });
       boxLayout.add_child(this.menuButtonResume);
       this.panelButton.menu.addMenuItem(boxMenuItem);
 
       // Pause Button
       this.menuButtonPause = new PopupMenu.PopupImageMenuItem("", "media-playback-pause-symbolic", {style_class: 'control-button'});
       this.menuButtonPause.connect('activate', () => {
-         this.timer.pause();
-         this.updateMenuButtonVisibilty();
-      });      
+         this.activeCounter.pause();
+         this.updatePanelDisplay();
+      });
       boxLayout.add_child(this.menuButtonPause);
 
       // STOP Button
       this.menuButtonStop = new PopupMenu.PopupImageMenuItem("", "media-playback-stop-symbolic", {style_class: 'control-button'});
       this.menuButtonStop.connect('activate', () => {
-         this.audioPlayer.stop();
-         this.timer.reset();
-         this.updateTimerLabelStyle();
-         this.updateTimerLabel();
-         this.timerLabel.hide();
-         this.icon.show();
-         this.updateMenuButtonVisibilty();
+         if (this.mode === 'timer') {
+            this.audioPlayer.stop();
+         }
+         this.activeCounter.reset();
+         this.updatePanelDisplay();
       });
-      boxLayout.add_child(this.menuButtonStop);      
+      boxLayout.add_child(this.menuButtonStop);
       
       this.panelButton.add_child(this.panelButtonLayout);      
       
       // Create a separator
       this.panelButton.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-      
+
+      // BOTTOM ROW: Mode toggle (Timer/Stopwatch) and Settings
+      let bottomBoxMenuItem = new PopupMenu.PopupBaseMenuItem({ reactive: false, can_focus: false });
+      let bottomBoxLayout = new St.BoxLayout({ x_align: Clutter.ActorAlign.CENTER, x_expand: true });
+      bottomBoxMenuItem.add_child(bottomBoxLayout);
+
+      // Mode toggle button: switches between Timer and Stopwatch mode.
+      this.menuButtonModeToggle = new St.Button({
+         style_class: 'control-button mode-toggle-button',
+         can_focus: true,
+         reactive: true,
+         track_hover: true,
+      });
+      this.modeToggleLabel = new St.Label({ text: _("Stopwatch"), y_align: Clutter.ActorAlign.CENTER });
+      this.menuButtonModeToggle.set_child(this.modeToggleLabel);
+      this.menuButtonModeToggle.connect('clicked', () => {
+         this.toggleMode();
+      });
+      bottomBoxLayout.add_child(this.menuButtonModeToggle);
+
       // Settings entry
-      const settingsMenuItem = new PopupMenu.PopupImageMenuItem('', 'preferences-system-symbolic', {style_class: 'control-button'});
-      settingsMenuItem.x_align = Clutter.ActorAlign.CENTER;
-      settingsMenuItem.connect('activate', () => {
+      this.settingsMenuItem = new PopupMenu.PopupImageMenuItem('', 'preferences-system-symbolic', {style_class: 'control-button'});
+      this.settingsMenuItem.x_align = Clutter.ActorAlign.CENTER;
+      this.settingsMenuItem.connect('activate', () => {
          this.openPreferences();
       });
-      this.panelButton.menu.addMenuItem(settingsMenuItem);
+      bottomBoxLayout.add_child(this.settingsMenuItem);
+
+      this.panelButton.menu.addMenuItem(bottomBoxMenuItem);
 
       // Adds the panel button to the status area, positioned on the right side of the panel.
       Main.panel.addToStatusArea(this.uuid, this.panelButton, 0, "right");
@@ -151,12 +181,11 @@ export default class TimerExtension extends Extension {
       // Start
       this.updateMenuButtonVisibilty();
       this.initMainLoop();
-      
-      // Check if timer is still running, and if it is -> reload the timer running view      
-      if (this.timer.isRunning()) {
-         this.timer.update();
-         this.timerShow();
-      }
+
+      // Check if the timer/stopwatch is still running, and if it is -> reload the running view
+      this.timer.update();
+      this.stopwatch.update();
+      this.updatePanelDisplay();
 
       this.hotkey = new Hotkey.Hotkey(this.settings, this.settings.getAlertStartHotkeyID(), this.timerStart.bind(this));
    }
@@ -190,7 +219,8 @@ export default class TimerExtension extends Extension {
       if (this.menuButtonResume) this.menuButtonResume.destroy();
       if (this.menuButtonPause) this.menuButtonPause.destroy();
       if (this.menuButtonStop) this.menuButtonStop.destroy();
-      
+      if (this.menuButtonModeToggle) this.menuButtonModeToggle.destroy();
+
       this.icon = null;
       this.timerLabel = null;
       this.panelButtonLayout = null;
@@ -199,35 +229,64 @@ export default class TimerExtension extends Extension {
       this.menuButtonResume = null;
       this.menuButtonPause = null;
       this.menuButtonStop = null;
-      
+      this.menuButtonModeToggle = null;
+      this.modeToggleLabel = null;
+
       this.panelButton.destroy();
       this.panelButton = null;
       this.timer = null;
+      this.stopwatch = null;
       this.settings = null;
    }
    
-   // Shows Start/Input Timer or Stop Button in the Menu, depending on the current timer state [running/stopped].
-   updateMenuButtonVisibilty() {      
+   // Returns whichever counter (Timer or Stopwatch) is active for the current mode.
+   get activeCounter() {
+      return this.mode === 'stopwatch' ? this.stopwatch : this.timer;
+   }
+
+   // Shows Start/Input Timer or Stop Button in the Menu, depending on the current counter state [running/stopped].
+   updateMenuButtonVisibilty() {
       //showStartEntry ? this.menuTimerInputEntry.show() : this.menuTimerInputEntry.hide();
-      this.handleButtonStyle(this.menuButtonStop, !this.timer.isStopped());
-      this.handleButtonStyle(this.menuButtonPause, this.timer.isRunning());
-      this.handleButtonStyle(this.menuButtonResume, !this.timer.isRunning());
-   }   
+      const counter = this.activeCounter;
+      this.handleButtonStyle(this.menuButtonStop, !counter.isStopped());
+      this.handleButtonStyle(this.menuButtonPause, counter.isRunning());
+      this.handleButtonStyle(this.menuButtonResume, !counter.isRunning());
+   }
+
+   // Switches between Timer and Stopwatch mode, updating the UI to match.
+   toggleMode() {
+      this.mode = (this.mode === 'timer') ? 'stopwatch' : 'timer';
+
+      if (this.mode === 'timer') {
+         this.itemInput.show();
+         this.icon.icon_name = 'alarm-symbolic';
+         this.modeToggleLabel.set_text(_("Stopwatch"));
+      } else {
+         this.itemInput.hide();
+         this.icon.icon_name = 'preferences-system-time-symbolic';
+         this.modeToggleLabel.set_text(_("Timer"));
+      }
+
+      this.updatePanelDisplay();
+   }
 
    initMainLoop() {
       // Update Timer
       this.timeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
          this.timer.update();
+         this.stopwatch.update();
          this.updateTimerLabel();
-         
+
          if (this.timer.isFinished() && !this.timer.isNotificationSent()) {
             this.timer.setNotificationSent();
-            this.createTimerFinishedAlert();            
-            this.updateMenuButtonVisibilty();
+            this.createTimerFinishedAlert();
+            if (this.mode === 'timer') {
+               this.updateMenuButtonVisibilty();
+            }
          }
 
          this.updateTimerLabelStyle();
-         
+
          return GLib.SOURCE_CONTINUE;
       });
    }
@@ -238,41 +297,57 @@ export default class TimerExtension extends Extension {
    }
 
    // Starts the timer and sets the countdown time.
-   timerStart() {      
+   timerStart() {
       let timeSeconds = Misc.parseTimeInput( this.menuTimerInputEntry.get_text() );
-      
+
       if (timeSeconds > 0) {
          this.settings.setLastTimerInput(this.menuTimerInputEntry.get_text());
          this.timer.start(timeSeconds);
-         this.timerShow();
-      }      
+         this.updatePanelDisplay();
+      }
    }
 
-   // Shows the timer if it is running
-   timerShow() {
-      if (this.timer.isRunning()) {
-         this.updateTimerLabel();
-         this.updateTimerLabelStyle(false);
+   // Starts the stopwatch counting up from zero.
+   stopwatchStart() {
+      this.stopwatch.start();
+      this.updatePanelDisplay();
+   }
+
+   // Shows the panel label/icon and refreshes the controls for whichever counter is active.
+   updatePanelDisplay() {
+      const counter = this.activeCounter;
+
+      this.updateTimerLabel();
+      this.updateTimerLabelStyle();
+
+      if (!counter.isStopped()) {
          this.timerLabel.show();
          this.icon.hide();
          this.menuButtonStop.show();
-         this.updateMenuButtonVisibilty();
-      }      
+      } else {
+         this.timerLabel.hide();
+         this.icon.show();
+      }
+
+      this.updateMenuButtonVisibilty();
    }
 
-   // Updates the timer-label with the current time left.
-   updateTimerLabel() {      
-      this.timerLabel.set_text( Misc.formatTime(this.timer.timeLeftSeconds) );
+   // Updates the timer-label with the current time left (Timer mode) or elapsed time (Stopwatch mode).
+   updateTimerLabel() {
+      const counter = this.activeCounter;
+      const seconds = this.mode === 'stopwatch' ? counter.elapsedSeconds : counter.timeLeftSeconds;
+      this.timerLabel.set_text( Misc.formatTime(seconds) );
    }
 
-   // Shows the Timer in a different style depending on wether an alert was triggered, or not.
+   // Shows the label in a different style depending on wether an alert was triggered, or not.
    updateTimerLabelStyle() {
       if (this.timerLabel) {
+         const counter = this.activeCounter;
          let style = '';
 
-         if (this.timer.isFinished()) {
+         if (this.mode === 'timer' && counter.isFinished()) {
             style = 'countdown-alert';
-         } else if (this.timer.isPaused()) {
+         } else if (counter.isPaused()) {
             style = 'countdown-paused';
          } else {
             style = 'countdown';
